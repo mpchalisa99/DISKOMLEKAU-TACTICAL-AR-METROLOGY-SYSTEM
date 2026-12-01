@@ -393,7 +393,7 @@ export default function App() {
 
   return (
     <div
-      className={`h-[100dvh] w-full flex flex-col overflow-hidden ${
+      className={`h-dvh w-full flex flex-col overflow-hidden ${
         isNative ? 'bg-transparent' : 'bg-[#070B12]'
       } text-slate-100 select-none`}
     >
@@ -411,7 +411,7 @@ export default function App() {
       {/* Central ARCore / Optic Viewport + Transparent HUD Overlay */}
       <main
         ref={stageRef}
-        className={`relative flex-1 min-h-0 w-full overflow-hidden ${
+        className={`relative flex-1 w-full overflow-hidden ${
           isNative ? 'bg-transparent' : 'tactical-grid-bg'
         }`}
       >
@@ -447,38 +447,37 @@ export default function App() {
         />
 
         {/* Quiet Smoked-Glass Telemetry Strip (Unboxed, No Fake Data) */}
-        <div className="absolute top-2.5 left-2.5 right-2.5 sm:top-3.5 sm:left-4 sm:right-4 z-20 pointer-events-none flex items-start justify-between gap-2 font-mono text-[10px] sm:text-[11px] tabular-nums">
-          <div className="bg-[#070B12]/72 backdrop-blur-md border border-white/10 px-2 py-1 sm:px-3 sm:py-1.5 text-slate-400 flex flex-col gap-0.5 max-w-[68%] sm:max-w-none">
-            <div className="truncate">
+        <div className="absolute top-3.5 left-4 right-4 z-20 pointer-events-none flex items-start justify-between gap-4 font-mono text-[11px] tabular-nums">
+          <div className="bg-[#070B12]/72 backdrop-blur-md border border-white/10 px-3 py-1.5 text-slate-400 flex flex-col gap-0.5">
+            <div>
               MODE{' '}
               <span className="text-[#00F0FF] font-medium ml-1">
-                {mode === 'AUTO_MULTI_OBJECT' ? 'AUTO MULTI' : 'MANUAL 2-PT'}
+                {mode === 'AUTO_MULTI_OBJECT' ? 'AUTO MULTI-OBJECT' : 'MANUAL 2-POINT'}
               </span>
             </div>
-            <div className="truncate hidden xs:block sm:block">
+            <div>
               PIPELINE{' '}
               <span className={`ml-1 font-medium ${isNative ? 'text-[#00FF66]' : 'text-[#FFB000]'}`}>
-                {isNative ? 'ARCORE + ML KIT' : 'WEB PREVIEW · APK FOR 3D'}
+                {isNative ? 'ARCORE + ML KIT STREAM' : 'WEB PREVIEW · NATIVE APK FOR 3D'}
               </span>
             </div>
           </div>
 
           {frozen && (
-            <div className="bg-[#070B12]/82 backdrop-blur-md border border-[#FFB000]/50 px-2 py-1 sm:px-3 sm:py-1.5 text-[#FFB000] font-medium tracking-wider whitespace-nowrap">
-              <span className="sm:hidden">FROZEN</span>
-              <span className="hidden sm:inline">FRAME FROZEN · DRAG EDGE CALIPERS</span>
+            <div className="bg-[#070B12]/82 backdrop-blur-md border border-[#FFB000]/50 px-3 py-1.5 text-[#FFB000] font-medium tracking-wider">
+              FRAME FROZEN · DRAG EDGE CALIPERS
             </div>
           )}
         </div>
 
         {/* Transient Notice Banner (errors or web-mode ARCore guidance) */}
         {hudNotice && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-lg w-[94%] bg-[#070B12]/92 backdrop-blur-lg border border-[#FFB000]/45 px-3 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-2.5 font-mono text-[11px] sm:text-xs text-[#FFB000]">
-            <span className="leading-snug">{hudNotice}</span>
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-lg w-[92%] bg-[#070B12]/92 backdrop-blur-lg border border-[#FFB000]/45 px-4 py-2.5 flex items-center justify-between gap-3 font-mono text-xs text-[#FFB000]">
+            <span>{hudNotice}</span>
             <button
               type="button"
               onClick={() => setHudNotice(null)}
-              className="px-2 py-1 border border-white/15 text-slate-200 hover:border-[#FFB000]/60 hover:text-[#FFB000] text-[10px] sm:text-[11px] cursor-pointer shrink-0 transition-colors"
+              className="px-2.5 py-1 border border-white/15 text-slate-200 hover:border-[#FFB000]/60 hover:text-[#FFB000] text-[11px] cursor-pointer shrink-0 transition-colors"
             >
               DISMISS
             </button>
