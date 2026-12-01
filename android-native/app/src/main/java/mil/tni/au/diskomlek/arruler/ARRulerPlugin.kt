@@ -9,13 +9,16 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.PointF
-import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -26,6 +29,9 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
@@ -54,11 +60,11 @@ import com.google.ar.core.HitResult
 import com.google.ar.core.InstantPlacementPoint
 import com.google.ar.core.Plane
 import com.google.ar.core.Point
-import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.NotYetAvailableException
+import com.google.ar.core.exceptions.UnavailableUserDeclinedInstallationException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.objects.DetectedObject
 import com.google.mlkit.vision.objects.ObjectDetection
@@ -86,7 +92,7 @@ import kotlin.math.sqrt
  *
  * Bridges real Google ARCore (3D Plane Detection & Depth API), Google ML Kit
  * (Real-Time Multi-Object Detection & Tracking), Android SensorManager (IMU Pitch/Roll),
- * and Android LocationManager (GPS) to the Capacitor WebView HUD.
+ * Android LocationManager (GPS + Network), ARCore Flash Torch, and Haptic Vibrator.
  */
 @CapacitorPlugin(
     name = "ARRulerPlugin",
@@ -106,7 +112,7 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     companion object {
         private const val TAG = "ARRulerPlugin"
         private const val ML_KIT_INTERVAL_MS = 90L
-        private const val JS_EMIT_INTERVAL_MS = 50L // ~20 Hz JSON telemetry stream to WebView
+        private const val JS_EMIT_INTERVAL_MS = 50L
     }
 
     private val pluginScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -120,6 +126,10 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     private var arSession: Session? = null
     private var objectDetector: ObjectDetector? = null
     private var depthApiSupported = false
+    private var installRequested = false
+    private var sessionActive = false
+    @Volatile private var torchEnabled = false
+    @Volatile private var cameraTextureBound = false
 
     private var viewportWidth = 1
     private var viewportHeight = 1
@@ -141,7 +151,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
         val normY: Float
     )
 
-    // Latest ML Kit bounding boxes in raw image pixel coordinates + image dimensions
     private data class MlKitBatch(
         val imageWidth: Int,
         val imageHeight: Int,
@@ -154,7 +163,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     private var lastMlKitTimestampMs = 0L
     private var lastJsEmitTimestampMs = 0L
 
-    // Frozen state cache for caliper inspection
     private data class CachedMeasuredObject(
         val trackingId: Int,
         val label: String,
@@ -173,7 +181,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     private var frozenViewMatrix = FloatArray(16)
     private var frozenProjMatrix = FloatArray(16)
 
-    // Manual point-to-point anchors
     private data class ManualAnchor(
         val id: Int,
         val world: FloatArray,
@@ -243,14 +250,18 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             return
         }
 
-        val availability = ArCoreApk.getInstance().checkAvailability(act)
-        if (!availability.isSupported) {
-            call.reject("ARCORE_UNSUPPORTED", "Google ARCore is not supported on this device: $availability")
-            return
-        }
-
         mainHandler.post {
             try {
+                // Proper Google ARCore installation & availability flow
+                when (ArCoreApk.getInstance().requestInstall(act, !installRequested)) {
+                    ArCoreApk.InstallStatus.INSTALL_REQUESTED -> {
+                        installRequested = true
+                        pendingStartCall = call
+                        return@post
+                    }
+                    ArCoreApk.InstallStatus.INSTALLED -> Unit
+                }
+
                 if (arSession == null) {
                     val session = Session(act)
                     depthApiSupported = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
@@ -263,23 +274,29 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                         } else {
                             Config.DepthMode.DISABLED
                         }
+                        flashMode = if (torchEnabled) Config.FlashMode.TORCH else Config.FlashMode.OFF
                         instantPlacementMode = Config.InstantPlacementMode.LOCAL_Y_UP
                     }
                     session.configure(config)
                     arSession = session
+                    cameraTextureBound = false
                 }
 
                 mountNativeArLayers()
                 startHardwareSensors()
                 arSession?.resume()
                 glSurfaceView?.onResume()
+                sessionActive = true
 
+                val availability = ArCoreApk.getInstance().checkAvailability(act)
                 val res = JSObject().apply {
                     put("started", true)
                     put("depthApiSupported", depthApiSupported)
                     put("arCoreAvailability", availability.name)
                 }
                 call.resolve(res)
+            } catch (e: UnavailableUserDeclinedInstallationException) {
+                call.reject("ARCORE_DECLINED", "Google Play Services for AR installation declined.")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize ARCore session", e)
                 call.reject("ARCORE_INIT_FAILED", e.localizedMessage ?: "Unknown ARCore error")
@@ -292,10 +309,14 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
         val webView = bridge.webView
         val parent = webView.parent as? ViewGroup ?: return
 
+        act.window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        act.window.decorView.setBackgroundColor(Color.TRANSPARENT)
+        parent.setBackgroundColor(Color.TRANSPARENT)
         webView.setBackgroundColor(Color.TRANSPARENT)
 
         if (arContainer == null) {
             val container = FrameLayout(act).apply {
+                setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -306,6 +327,8 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                 preserveEGLContextOnPause = true
                 setEGLContextClientVersion(2)
                 setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+                holder.setFormat(PixelFormat.TRANSLUCENT)
+                setZOrderMediaOverlay(false)
                 setRenderer(this@ARRulerPlugin)
                 renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
             }
@@ -320,9 +343,9 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             container.addView(glView)
             container.addView(overlay)
 
-            // Insert behind Capacitor WebView so WebView HUD sits transparently on top
-            val webIndex = parent.indexOfChild(webView)
-            parent.addView(container, maxOf(0, webIndex))
+            // Mount underneath transparent Capacitor WebView at index 0
+            parent.addView(container, 0)
+            webView.bringToFront()
 
             arContainer = container
             glSurfaceView = glView
@@ -337,20 +360,34 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
         }
 
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
             == PackageManager.PERMISSION_GRANTED
         ) {
             try {
-                locationManager?.requestLocationUpdates(
-                    LocationManager.GPS_PROVIDER,
-                    2000L,
-                    1.0f,
-                    this,
-                    Looper.getMainLooper()
-                )
+                if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
+                    locationManager?.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        2000L,
+                        1.0f,
+                        this,
+                        Looper.getMainLooper()
+                    )
+                }
+                if (locationManager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true) {
+                    locationManager?.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER,
+                        3000L,
+                        5.0f,
+                        this,
+                        Looper.getMainLooper()
+                    )
+                }
                 lastKnownLocation = locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
                     ?: locationManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                    ?: locationManager?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
             } catch (e: Exception) {
-                Log.w(TAG, "GPS listener unavailable", e)
+                Log.w(TAG, "Location listener unavailable", e)
             }
         }
     }
@@ -358,12 +395,58 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     @PluginMethod
     fun stopARSession(call: PluginCall) {
         mainHandler.post {
+            sessionActive = false
             sensorManager?.unregisterListener(this)
             locationManager?.removeUpdates(this)
             glSurfaceView?.onPause()
             arSession?.pause()
             call.resolve()
         }
+    }
+
+    @PluginMethod
+    fun setTorch(call: PluginCall) {
+        val enabled = call.getBoolean("enabled") ?: false
+        torchEnabled = enabled
+        val session = arSession
+        if (session != null) {
+            mainHandler.post {
+                try {
+                    val config = session.config
+                    config.flashMode = if (enabled) Config.FlashMode.TORCH else Config.FlashMode.OFF
+                    session.configure(config)
+                    call.resolve(JSObject().apply { put("enabled", torchEnabled) })
+                } catch (e: Exception) {
+                    call.reject("TORCH_FAILED", e.localizedMessage ?: "Flash torch unsupported")
+                }
+            }
+        } else {
+            call.resolve(JSObject().apply { put("enabled", torchEnabled) })
+        }
+    }
+
+    @PluginMethod
+    fun triggerHaptic(call: PluginCall) {
+        val durationMs = (call.getInt("durationMs") ?: 25).toLong()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator.vibrate(
+                    VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.vibrate(durationMs)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        call.resolve()
     }
 
     @PluginMethod
@@ -505,7 +588,7 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     ) {
         val barHeight = 132f
         val bgPaint = Paint().apply {
-            color = Color.argb(230, 9, 13, 22)
+            color = Color.argb(230, 7, 11, 18)
             style = Paint.Style.FILL
         }
         val borderPaint = Paint().apply {
@@ -568,9 +651,15 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     // ==================== GLSurfaceView.Renderer ====================
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0.035f, 0.051f, 0.086f, 1.0f)
+        GLES20.glClearColor(0.027f, 0.043f, 0.071f, 1.0f)
         backgroundRenderer.createOnGlThread()
-        arSession?.setCameraTextureName(backgroundRenderer.textureId)
+        cameraTextureBound = false
+        arSession?.let { session ->
+            if (backgroundRenderer.textureId >= 0) {
+                session.setCameraTextureName(backgroundRenderer.textureId)
+                cameraTextureBound = true
+            }
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -583,6 +672,11 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         val session = arSession ?: return
+
+        if (!cameraTextureBound && backgroundRenderer.textureId >= 0) {
+            session.setCameraTextureName(backgroundRenderer.textureId)
+            cameraTextureBound = true
+        }
 
         if (displayGeometryChanged) {
             val rotation = getDisplayRotation()
@@ -605,7 +699,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             val trackingStateStr = mapTrackingState(camera)
             val trackingMessage = mapTrackingMessage(camera)
 
-            // Center crosshair surface-normal & depth resolution
             val centerHit = pickBestHit(frame.hitTest(viewportWidth / 2f, viewportHeight / 2f))
             val centerNormal = centerHit?.let { extractWorldNormal(it) }
             val centerDepthCm = centerHit?.let {
@@ -613,7 +706,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             }
             val surfaceAligned = centerNormal != null && abs(centerNormal[1]) > 0.15f
 
-            // Handle frozen caliper inspection mode
             if (isFrozen && frozenObjects.isNotEmpty()) {
                 pendingCaliperEdit.getAndSet(null)?.let { edit ->
                     applyCaliperAdjustment(edit)
@@ -641,7 +733,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                 return
             }
 
-            // Handle Manual Point-to-Point tap on live frame
             pendingManualTap.getAndSet(null)?.let { tapNorm ->
                 if (camera.trackingState == TrackingState.TRACKING) {
                     val tapPxX = tapNorm.x * viewportWidth
@@ -663,7 +754,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                 }
             }
 
-            // Schedule asynchronous ML Kit detection on ARCore YUV_420_888 camera image
             val now = System.currentTimeMillis()
             if (activeMode == "AUTO_MULTI_OBJECT" &&
                 camera.trackingState == TrackingState.TRACKING &&
@@ -673,7 +763,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                 runMlKitOnFrame(frame)
             }
 
-            // Convert latest ML Kit bounding boxes into live 3D ARCore measurements
             val measuredObjects = if (camera.trackingState == TrackingState.TRACKING &&
                 activeMode == "AUTO_MULTI_OBJECT"
             ) {
@@ -682,7 +771,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
                 emptyList()
             }
 
-            // Snapshot for Freeze & Inspect if user just toggled freeze
             if (isFrozen && measuredObjects.isNotEmpty()) {
                 frozenObjects = measuredObjects.toMutableList()
                 System.arraycopy(viewMatrix, 0, frozenViewMatrix, 0, 16)
@@ -761,7 +849,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
 
         for ((index, obj) in batch.objects.withIndex()) {
             val box = obj.boundingBox
-            // Transform ML Kit InputImage coordinates to ARCore VIEW pixel coordinates
             val imgCoords = floatArrayOf(
                 box.centerX().toFloat(), box.centerY().toFloat(),
                 box.left.toFloat(), box.centerY().toFloat(),
@@ -789,8 +876,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             val planeNormal = extractWorldNormal(centerHit) ?: floatArrayOf(0f, 0f, 1f)
             val depthSource = classifyHitSource(centerHit)
 
-            // Resolve 4 corner 3D coordinates using direct hitTest or ray-plane intersection
-            // against the verified ARCore plane passing through centerWorld
             val viewMatrix = FloatArray(16)
             val projMatrix = FloatArray(16)
             camera.getViewMatrix(viewMatrix, 0)
@@ -801,7 +886,7 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
             val brWorld = resolveCornerWorld(frame, viewCoords[14], viewCoords[15], centerWorld, planeNormal, viewMatrix, projMatrix)
             val blWorld = resolveCornerWorld(frame, viewCoords[16], viewCoords[17], centerWorld, planeNormal, viewMatrix, projMatrix)
 
-            val depthEstimateCm = estimateDepthExtentCm(frame, cx, cy, centerWorld)
+            val depthEstimateCm = estimateDepthExtentCm(frame, cx, cy)
 
             val primaryLabel = obj.labels.maxByOrNull { it.confidence }
             val labelText = primaryLabel?.text ?: "OBJECT"
@@ -839,7 +924,6 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
         if (hit != null && (hit.trackable is DepthPoint || hit.trackable is Plane)) {
             return hit.hitPose.translation.copyOf()
         }
-        // Ray-plane intersection for crisp co-planar 3D bounding edges
         return intersectScreenRayWithPlane(px, py, planePoint, planeNormal, viewMatrix, projMatrix)
             ?: planePoint.copyOf()
     }
@@ -898,8 +982,7 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     private fun estimateDepthExtentCm(
         frame: Frame,
         cx: Float,
-        cy: Float,
-        centerWorld: FloatArray
+        cy: Float
     ): Float {
         if (!depthApiSupported) return 0f
         return try {
@@ -1272,12 +1355,25 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
     }
 
     private fun getCameraSensorRotationDegrees(): Int {
-        return when (getDisplayRotation()) {
-            Surface.ROTATION_0 -> 90
-            Surface.ROTATION_90 -> 0
-            Surface.ROTATION_180 -> 270
-            Surface.ROTATION_270 -> 180
-            else -> 90
+        val displayRotation = when (getDisplayRotation()) {
+            Surface.ROTATION_0 -> 0
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        return try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull()
+            val sensorOrientation = cameraId?.let {
+                cm.getCameraCharacteristics(it).get(CameraCharacteristics.SENSOR_ORIENTATION)
+            } ?: 90
+            (sensorOrientation - displayRotation + 360) % 360
+        } catch (_: Exception) {
+            (90 - displayRotation + 360) % 360
         }
     }
 
@@ -1297,8 +1393,32 @@ class ARRulerPlugin : Plugin(), GLSurfaceView.Renderer, SensorEventListener, Loc
         lastKnownLocation = location
     }
 
+    override fun handleOnResume() {
+        super.handleOnResume()
+        val pending = pendingStartCall
+        if (pending != null && getPermissionState("camera") == PermissionState.GRANTED) {
+            pendingStartCall = null
+            initializeArCoreAndViews(pending)
+            return
+        }
+        if (sessionActive) {
+            arSession?.resume()
+            glSurfaceView?.onResume()
+            startHardwareSensors()
+        }
+    }
+
+    override fun handleOnPause() {
+        super.handleOnPause()
+        sensorManager?.unregisterListener(this)
+        locationManager?.removeUpdates(this)
+        glSurfaceView?.onPause()
+        arSession?.pause()
+    }
+
     override fun handleOnDestroy() {
         super.handleOnDestroy()
+        sessionActive = false
         sensorManager?.unregisterListener(this)
         locationManager?.removeUpdates(this)
         objectDetector?.close()

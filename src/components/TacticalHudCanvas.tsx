@@ -191,8 +191,9 @@ export const TacticalHudCanvas: React.FC<TacticalHudCanvasProps> = ({
 };
 
 function drawOpticalFraming(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  const pad = 20;
-  const len = 20;
+  const isCompact = w < 480 || h < 480;
+  const pad = isCompact ? 10 : 20;
+  const len = isCompact ? 14 : 20;
 
   ctx.save();
   ctx.strokeStyle = 'rgba(0, 240, 255, 0.28)';
@@ -218,9 +219,9 @@ function drawOpticalFraming(ctx: CanvasRenderingContext2D, w: number, h: number)
   ctx.stroke();
 
   // Subtle horizontal optical calibration ruler strip near bottom of viewport
-  const stripWidth = Math.min(340, w * 0.48);
+  const stripWidth = Math.min(340, w * 0.56);
   const startX = (w - stripWidth) / 2;
-  const baseY = h - 22;
+  const baseY = h - (isCompact ? 12 : 20);
   const steps = 20;
   ctx.strokeStyle = 'rgba(0, 240, 255, 0.16)';
   ctx.beginPath();
@@ -230,22 +231,24 @@ function drawOpticalFraming(ctx: CanvasRenderingContext2D, w: number, h: number)
     const tx = startX + (stripWidth * i) / steps;
     const isMajor = i % 5 === 0;
     ctx.moveTo(tx, baseY);
-    ctx.lineTo(tx, baseY - (isMajor ? 7 : 3.5));
+    ctx.lineTo(tx, baseY - (isMajor ? 6 : 3));
   }
   ctx.stroke();
 
   // Subtle left/right vertical elevation ticks
-  const vHeight = Math.min(180, h * 0.34);
-  const vTop = (h - vHeight) / 2;
-  for (let i = 0; i <= 12; i++) {
-    const ty = vTop + (vHeight * i) / 12;
-    const tickLen = i % 4 === 0 ? 8 : 4;
-    ctx.beginPath();
-    ctx.moveTo(pad, ty);
-    ctx.lineTo(pad + tickLen, ty);
-    ctx.moveTo(w - pad, ty);
-    ctx.lineTo(w - pad - tickLen, ty);
-    ctx.stroke();
+  if (h >= 280) {
+    const vHeight = Math.min(180, h * 0.36);
+    const vTop = (h - vHeight) / 2;
+    for (let i = 0; i <= 12; i++) {
+      const ty = vTop + (vHeight * i) / 12;
+      const tickLen = i % 4 === 0 ? (isCompact ? 6 : 8) : 3.5;
+      ctx.beginPath();
+      ctx.moveTo(pad, ty);
+      ctx.lineTo(pad + tickLen, ty);
+      ctx.moveTo(w - pad, ty);
+      ctx.lineTo(w - pad - tickLen, ty);
+      ctx.stroke();
+    }
   }
 
   ctx.restore();
@@ -262,8 +265,9 @@ function drawCenterReticle(
   centerDepthCm: number | null,
   unit: MeasurementUnit,
 ) {
-  const outerRadius = 72;
-  const innerRadius = 46;
+  const minDim = Math.min(cx * 2, cy * 2);
+  const outerRadius = Math.max(40, Math.min(72, minDim * 0.155));
+  const innerRadius = outerRadius * 0.64;
 
   ctx.save();
   ctx.translate(cx, cy);
@@ -280,7 +284,7 @@ function drawCenterReticle(
   ctx.lineWidth = 1;
   for (let deg = 0; deg < 360; deg += 15) {
     const rad = (deg * Math.PI) / 180;
-    const r0 = outerRadius - (deg % 45 === 0 ? 6 : 3);
+    const r0 = outerRadius - (deg % 45 === 0 ? 5 : 2.5);
     ctx.beginPath();
     ctx.moveTo(Math.cos(rad) * r0, Math.sin(rad) * r0);
     ctx.lineTo(Math.cos(rad) * outerRadius, Math.sin(rad) * outerRadius);
@@ -302,33 +306,38 @@ function drawCenterReticle(
   // Dynamic IMU artificial horizon & pitch ladder
   ctx.save();
   ctx.rotate((-rollDeg * Math.PI) / 180);
-  const pitchOffset = Math.max(-32, Math.min(32, pitchDeg * 0.55));
+  const maxPitchPx = innerRadius * 0.65;
+  const pitchOffset = Math.max(-maxPitchPx, Math.min(maxPitchPx, pitchDeg * 0.5));
+  const wingOuter = innerRadius * 0.72;
+  const wingInner = innerRadius * 0.3;
   ctx.strokeStyle = 'rgba(255, 176, 0, 0.72)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(-34, pitchOffset);
-  ctx.lineTo(-14, pitchOffset);
-  ctx.moveTo(-14, pitchOffset);
-  ctx.lineTo(-14, pitchOffset + 3);
-  ctx.moveTo(14, pitchOffset);
-  ctx.lineTo(34, pitchOffset);
-  ctx.moveTo(14, pitchOffset);
-  ctx.lineTo(14, pitchOffset + 3);
+  ctx.moveTo(-wingOuter, pitchOffset);
+  ctx.lineTo(-wingInner, pitchOffset);
+  ctx.moveTo(-wingInner, pitchOffset);
+  ctx.lineTo(-wingInner, pitchOffset + 3);
+  ctx.moveTo(wingInner, pitchOffset);
+  ctx.lineTo(wingOuter, pitchOffset);
+  ctx.moveTo(wingInner, pitchOffset);
+  ctx.lineTo(wingInner, pitchOffset + 3);
   ctx.stroke();
   ctx.restore();
 
   // Precision crosshair
+  const crossOuter = Math.max(11, innerRadius * 0.35);
+  const crossInner = 4.5;
   ctx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(-16, 0);
-  ctx.lineTo(-5, 0);
-  ctx.moveTo(5, 0);
-  ctx.lineTo(16, 0);
-  ctx.moveTo(0, -16);
-  ctx.lineTo(0, -5);
-  ctx.moveTo(0, 5);
-  ctx.lineTo(0, 16);
+  ctx.moveTo(-crossOuter, 0);
+  ctx.lineTo(-crossInner, 0);
+  ctx.moveTo(crossInner, 0);
+  ctx.lineTo(crossOuter, 0);
+  ctx.moveTo(0, -crossOuter);
+  ctx.lineTo(0, -crossInner);
+  ctx.moveTo(0, crossInner);
+  ctx.lineTo(0, crossOuter);
   ctx.stroke();
 
   // Center pinpoint
@@ -339,8 +348,8 @@ function drawCenterReticle(
 
   // Surface-normal orientation vector if ARCore provides a plane normal
   if (surfaceNormal) {
-    const nx = surfaceNormal.x * 24;
-    const ny = -surfaceNormal.y * 24;
+    const nx = surfaceNormal.x * (innerRadius * 0.55);
+    const ny = -surfaceNormal.y * (innerRadius * 0.55);
     ctx.strokeStyle = '#00FF66';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -354,11 +363,11 @@ function drawCenterReticle(
   ctx.textAlign = 'center';
   const statusText = surfaceAligned ? 'NORMAL · ALIGNED' : 'NORMAL · SCANNING';
   ctx.fillStyle = surfaceAligned ? 'rgba(0, 255, 102, 0.9)' : 'rgba(255, 176, 0, 0.88)';
-  ctx.fillText(statusText, 0, outerRadius + 18);
+  ctx.fillText(statusText, 0, outerRadius + 16);
 
   if (centerDepthCm !== null) {
     ctx.fillStyle = '#00F0FF';
-    ctx.fillText(`RNG ${formatLengthFromCm(centerDepthCm, unit)}`, 0, outerRadius + 32);
+    ctx.fillText(`RNG ${formatLengthFromCm(centerDepthCm, unit)}`, 0, outerRadius + 30);
   }
 
   ctx.restore();

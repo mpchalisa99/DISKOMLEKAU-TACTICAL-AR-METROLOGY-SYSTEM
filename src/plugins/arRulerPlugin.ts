@@ -165,6 +165,8 @@ export interface ARRulerPluginInterface {
     object?: DetectedObjectMeasurement;
   }>;
   captureTacticalSnapshot(options: TacticalCaptureOptions): Promise<TacticalCaptureResult>;
+  setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  triggerHaptic(options?: { durationMs?: number }): Promise<void>;
   addListener(
     eventName: 'telemetryFrame',
     listenerFunc: (event: TelemetryFrameEvent) => void,

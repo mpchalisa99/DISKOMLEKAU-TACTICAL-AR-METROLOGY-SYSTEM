@@ -1,27 +1,45 @@
 import React from 'react';
-import { Camera, Crosshair, Lock, RotateCcw, Scan, Unlock, Video, VideoOff } from 'lucide-react';
+import {
+  Camera,
+  Crosshair,
+  Flashlight,
+  Lock,
+  RefreshCw,
+  RotateCcw,
+  Scan,
+  Unlock,
+  Video,
+  VideoOff,
+} from 'lucide-react';
 import {
   DetectionMode,
   GpsFix,
   MeasurementUnit,
   formatGpsCoords,
 } from '../plugins/arRulerPlugin';
+import type { HardwareStatus } from '../hooks/useHardwareSensors';
 
 interface TacticalBottomDockProps {
   mode: DetectionMode;
   unit: MeasurementUnit;
   frozen: boolean;
   gps: GpsFix | null;
+  gpsStatus?: HardwareStatus;
   objectCount: number;
   hasManualPoints: boolean;
   capturing: boolean;
   isNative: boolean;
   webCameraActive: boolean;
+  canSwitchCamera: boolean;
+  torchSupported: boolean;
+  torchEnabled: boolean;
   onModeChange: (mode: DetectionMode) => void;
   onToggleFreeze: () => void;
   onClearManualPoints: () => void;
   onTacticalCapture: () => void;
   onToggleWebCamera: () => void;
+  onCycleCamera: () => void;
+  onToggleTorch: () => void;
 }
 
 export const TacticalBottomDock: React.FC<TacticalBottomDockProps> = ({
@@ -29,17 +47,31 @@ export const TacticalBottomDock: React.FC<TacticalBottomDockProps> = ({
   unit,
   frozen,
   gps,
+  gpsStatus,
   objectCount,
   hasManualPoints,
   capturing,
   isNative,
   webCameraActive,
+  canSwitchCamera,
+  torchSupported,
+  torchEnabled,
   onModeChange,
   onToggleFreeze,
   onClearManualPoints,
   onTacticalCapture,
   onToggleWebCamera,
+  onCycleCamera,
+  onToggleTorch,
 }) => {
+  const gpsLabel = gps
+    ? `${formatGpsCoords(gps)} (±${gps.accuracyM.toFixed(0)}m)`
+    : gpsStatus === 'DENIED'
+      ? 'GPS: PERMISSION DENIED'
+      : gpsStatus === 'UNAVAILABLE'
+        ? 'GPS: UNAVAILABLE'
+        : 'GPS: ACQUIRING';
+
   return (
     <footer className="relative z-30 w-full px-3 pb-3 pt-1 sm:px-6 sm:pb-4 bg-gradient-to-t from-[#070B12] via-[#070B12]/90 to-transparent">
       <div className="max-w-6xl mx-auto relative bg-[#070B12]/82 backdrop-blur-xl border border-white/12 shadow-[0_-12px_40px_rgba(0,0,0,0.55)]">
@@ -119,7 +151,35 @@ export const TacticalBottomDock: React.FC<TacticalBottomDockProps> = ({
                   ) : (
                     <VideoOff className="w-3.5 h-3.5" aria-hidden="true" />
                   )}
-                  <span>{webCameraActive ? 'OPTIC LIVE' : 'OPTIC FEED'}</span>
+                  <span>{webCameraActive ? 'OPTIC LIVE' : 'OPEN OPTIC'}</span>
+                </button>
+              )}
+
+              {!isNative && canSwitchCamera && (
+                <button
+                  type="button"
+                  onClick={onCycleCamera}
+                  className="min-h-[44px] px-3 border border-white/15 bg-[#0C121E]/85 text-slate-300 hover:border-[#00F0FF]/50 hover:text-[#00F0FF] font-mono text-[11px] sm:text-xs font-medium tracking-wider flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                  title="Switch physical camera lens"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>LENS</span>
+                </button>
+              )}
+
+              {(isNative || torchSupported) && (
+                <button
+                  type="button"
+                  onClick={onToggleTorch}
+                  className={`min-h-[44px] px-3 border font-mono text-[11px] sm:text-xs font-medium tracking-wider flex items-center gap-1.5 transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                    torchEnabled
+                      ? 'border-[#FFB000]/70 bg-[#FFB000]/18 text-[#FFB000]'
+                      : 'border-white/15 bg-[#0C121E]/85 text-slate-300 hover:border-[#FFB000]/50 hover:text-[#FFB000]'
+                  }`}
+                  title="Toggle hardware LED flashlight"
+                >
+                  <Flashlight className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>TORCH</span>
                 </button>
               )}
 
@@ -174,10 +234,7 @@ export const TacticalBottomDock: React.FC<TacticalBottomDockProps> = ({
                 </strong>
               </span>
             </div>
-            <div className="text-slate-300">
-              {formatGpsCoords(gps)}
-              {gps ? ` (±${gps.accuracyM.toFixed(0)}m)` : ''}
-            </div>
+            <div className="text-slate-300">{gpsLabel}</div>
           </div>
         </div>
       </div>

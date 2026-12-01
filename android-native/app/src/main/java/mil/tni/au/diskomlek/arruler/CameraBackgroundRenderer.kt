@@ -20,6 +20,7 @@ class CameraBackgroundRenderer {
     private var positionAttrib: Int = 0
     private var texCoordAttrib: Int = 0
     private var textureUniform: Int = 0
+    private var texCoordsInitialized: Boolean = false
 
     private val quadCoords: FloatBuffer = ByteBuffer.allocateDirect(QUAD_COORDS.size * 4)
         .order(ByteOrder.nativeOrder())
@@ -35,6 +36,7 @@ class CameraBackgroundRenderer {
             .asFloatBuffer()
 
     fun createOnGlThread() {
+        texCoordsInitialized = false
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
         textureId = textures[0]
@@ -76,20 +78,15 @@ class CameraBackgroundRenderer {
     }
 
     fun draw(frame: Frame) {
-        if (frame.hasDisplayGeometryChanged()) {
+        if (!texCoordsInitialized || frame.hasDisplayGeometryChanged()) {
+            quadTexCoordsTransformed.position(0)
             frame.transformCoordinates2d(
                 Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
                 QUAD_COORDS,
                 Coordinates2d.TEXTURE_NORMALIZED,
                 quadTexCoordsTransformed
             )
-        } else if (quadTexCoordsTransformed.limit() == 0) {
-            frame.transformCoordinates2d(
-                Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
-                QUAD_COORDS,
-                Coordinates2d.TEXTURE_NORMALIZED,
-                quadTexCoordsTransformed
-            )
+            texCoordsInitialized = true
         }
 
         if (frame.timestamp == 0L) return
