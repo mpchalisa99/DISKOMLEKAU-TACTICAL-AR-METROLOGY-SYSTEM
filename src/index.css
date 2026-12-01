@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #070B12;
+  --color-obsidian-surface: #0C121E;
+  --color-radar-cyan: #00F0FF;
+  --color-tactical-amber: #FFB000;
+  --color-phosphor-green: #00FF66;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #070B12;
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+
+  /* Transparent root when native ARCore GLSurfaceView renders behind WebView */
+  html.ar-native-transparent,
+  html.ar-native-transparent body,
+  html.ar-native-transparent #root {
+    background-color: transparent !important;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle aerospace optical grid & peripheral vignette */
+.tactical-grid-bg {
+  background-color: #070B12;
+  background-image:
+    radial-gradient(circle at 50% 48%, rgba(0, 240, 255, 0.045) 0%, rgba(7, 11, 18, 0.92) 72%),
+    linear-gradient(to right, rgba(0, 240, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 40px 40px, 40px 40px;
+}
+
+/* Precision chamfered corner cut for optical HUD console */
+.hud-chamfer {
+  clip-path: polygon(
+    10px 0,
+    calc(100% - 10px) 0,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0 calc(100% - 10px),
+    0 10px
+  );
+}
+
+/* Scrollbar styling for Native Code Inspector drawer */
+.tactical-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.tactical-scroll::-webkit-scrollbar-track {
+  background: #070B12;
+}
+.tactical-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 240, 255, 0.22);
+}
+.tactical-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 240, 255, 0.45);
+}

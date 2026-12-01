@@ -1,0 +1,6 @@
+{
+  "name": "DISKOMLEK-AR RULER",
+  "description": "Tactical Spatial & Object Dimension Measurement System powered by Google ARCore Depth API, ML Kit Multi-Object Detection, and Capacitor Android Native Bridge.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
